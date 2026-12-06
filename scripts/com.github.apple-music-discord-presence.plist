@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Replace __BINARY__, __CLIENT_ID__ and __HOME__, copy to
+  ~/Library/LaunchAgents/, then:
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.github.apple-music-discord-presence.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.github.apple-music-discord-presence</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__BINARY__</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>DISCORD_CLIENT_ID</key>
+    <string>__CLIENT_ID__</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/apple-music-discord-presence.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/apple-music-discord-presence.log</string>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>
