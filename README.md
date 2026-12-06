@@ -8,46 +8,71 @@ This is a Go port of
 which is written in TypeScript. Behaviour, flags and log lines match the
 original; the differences are listed [below](#differences-from-the-typescript-version).
 
-## Status
-
-- Unit tests pass on Linux with the race detector (`go test -race ./...`).
-- The built binary has been run end to end on Linux against a stand-in
-  `osascript` and a stand-in Discord IPC socket: handshake, publish, clear on
-  SIGTERM, and a real iTunes artwork lookup.
-- **Not yet run on a Mac against the real Music.app and Discord client.**
-  That is the next step before calling this finished.
-
 ## Requirements
 
-- macOS with Music.app
-- The Discord desktop app, running (presence goes over its local IPC socket)
-- A Discord application ID from <https://discord.com/developers/applications>
-- Go 1.26+ to build. Nothing is needed at run time.
+- macOS with the Music app
+- The Discord desktop app, running (presence goes over its local IPC socket;
+  Discord in a browser does not work)
 
-## Install and run
+## Install
+
+This downloads the latest release, installs it to `~/.local/bin`, and sets it
+to start at login:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dyeyyyccc/apple-music-discord-presence-go/main/scripts/install.sh | sh
+```
+
+macOS asks once to let it control Music: click Allow. After that, play a
+song and it appears on your Discord profile as "Listening to Apple Music".
+
+To remove it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dyeyyyccc/apple-music-discord-presence-go/main/scripts/install.sh | sh -s uninstall
+```
+
+### Other ways to run it
+
+With Go 1.26+ installed:
 
 ```bash
 go install github.com/dyeyyyccc/apple-music-discord-presence-go/cmd/apple-music-discord-presence@latest
 ```
 
 ```bash
-apple-music-discord-presence --client-id <your application id>
+~/go/bin/apple-music-discord-presence
 ```
+
+Or download a build from the
+[releases page](https://github.com/dyeyyyccc/apple-music-discord-presence-go/releases).
+The builds are not signed with an Apple developer certificate, so a copy
+downloaded through a browser has to be allowed once in System Settings →
+Privacy & Security.
 
 ```
 Options:
-  --client-id <id>        Discord application ID (or set DISCORD_CLIENT_ID)
+  --client-id <id>        Use your own Discord application ID instead of the
+                          built-in one (or set DISCORD_CLIENT_ID)
   --poll-interval <ms>    Poll interval, default 2000
   --once                  Poll and publish a single time, then exit
+  --version               Print the version and exit
   --help                  Show this message
 ```
 
-The first run triggers a macOS prompt asking to let your terminal control
-Music. If you decline, the program exits and tells you where to grant it.
+To show a different name than "Apple Music" on your profile, create an
+application at <https://discord.com/developers/applications> and pass its
+Application ID with `--client-id`.
 
-To start it at login, fill in the placeholders in
-[`scripts/com.github.apple-music-discord-presence.plist`](scripts/com.github.apple-music-discord-presence.plist)
-and load it with `launchctl`.
+## Troubleshooting
+
+- **Nothing shows on your profile.** Check Discord → User Settings → Activity
+  Privacy → "Share my activity", and that the Discord desktop app is open.
+- **"Not authorized to control Music.app".** Enable Music under System
+  Settings → Privacy & Security → Automation, then start it again.
+- **A generic icon instead of the cover.** The album is not in Apple's
+  catalogue (local files, bootlegs).
+- **Background log:** `~/Library/Logs/apple-music-discord-presence.log`
 
 ## How it works
 
@@ -88,7 +113,12 @@ Music.app ──osascript──▶ music ──▶ presence.Loop ──▶ disco
   24 hours. A genuine "not in the catalogue" answer is still cached.
 - Flags may be written with one dash or two (`-once`, `--once`), as is usual
   for Go's `flag` package.
-- The launchd file points at the binary directly rather than at `node`.
+- A Discord application ID is built in, so `--client-id` is optional.
+- Updates are sent at most every 4 s rather than every 15 s, so a skipped
+  track shows up sooner.
+- Album covers fall back to a song search when the album search finds
+  nothing.
+- An install script replaces the hand-edited launchd file.
 
 ## Development
 
@@ -99,3 +129,9 @@ go test -race ./...
 ```bash
 go build ./cmd/apple-music-discord-presence
 ```
+
+A release is built and published by CI when a `v*` tag is pushed.
+
+## License
+
+[MIT](LICENSE)
