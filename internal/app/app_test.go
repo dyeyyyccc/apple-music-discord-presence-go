@@ -104,7 +104,7 @@ func (p *fakePresence) snapshot() (sets, clears int, closed bool) {
 
 type noArt struct{}
 
-func (noArt) Resolve(context.Context, string, string) string { return "" }
+func (noArt) Resolve(context.Context, string, string, string) string { return "" }
 
 var playing = &music.NowPlaying{PersistentID: "1", Title: "Song", Artist: "Artist", Album: "Album",
 	DurationSec: 100, State: music.Playing}

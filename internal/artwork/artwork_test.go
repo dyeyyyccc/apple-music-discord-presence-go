@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -101,7 +102,7 @@ func TestLookupQueriesTheSearchEndpoint(t *testing.T) {
 		got = r
 		w.Write([]byte(`{"results":[{"artistName":"NIKI","collectionName":"Nicole","artworkUrl100":"https://x/100x100bb.jpg"}]}`))
 	})
-	url, err := c.Lookup(context.Background(), "NIKI", "Nicole")
+	url, err := c.Lookup(context.Background(), "NIKI", "Nicole", "Song")
 	if err != nil || url != "https://x/512x512bb.jpg" {
 		t.Fatalf("got %q, %v", url, err)
 	}
@@ -118,7 +119,7 @@ func TestLookupSkipsTheRequestWhenArtistOrAlbumIsBlank(t *testing.T) {
 	var calls atomic.Int32
 	c := server(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 	for _, in := range [][2]string{{"", "Nicole"}, {"NIKI", ""}, {"  ", "Nicole"}} {
-		if url, err := c.Lookup(context.Background(), in[0], in[1]); url != "" || err != nil {
+		if url, err := c.Lookup(context.Background(), in[0], in[1], "Song"); url != "" || err != nil {
 			t.Errorf("%q: got %q, %v", in, url, err)
 		}
 	}
@@ -134,19 +135,54 @@ func TestLookupReportsFailuresAsErrors(t *testing.T) {
 		"wrong shape":   func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"results":"nope"}`)) },
 	}
 	for name, h := range cases {
-		if url, err := server(t, h).Lookup(context.Background(), "NIKI", "Nicole"); err == nil || url != "" {
+		if url, err := server(t, h).Lookup(context.Background(), "NIKI", "Nicole", "Song"); err == nil || url != "" {
 			t.Errorf("%s: got %q, %v", name, url, err)
 		}
 	}
 	dead := ITunes{BaseURL: "http://127.0.0.1:1"}
-	if _, err := dead.Lookup(context.Background(), "NIKI", "Nicole"); err == nil {
+	if _, err := dead.Lookup(context.Background(), "NIKI", "Nicole", "Song"); err == nil {
 		t.Error("unreachable host: want an error")
+	}
+}
+
+// Some albums never show up in an album search (Brent Faiyaz's "Sonder Son"
+// is one), but their tracks do, and a song result carries the album cover.
+func TestLookupFallsBackToASongSearch(t *testing.T) {
+	var queries []string
+	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		queries = append(queries, q.Get("entity")+":"+q.Get("term"))
+		if q.Get("entity") == "song" {
+			w.Write([]byte(`{"results":[
+				{"artistName":"Brent Faiyaz","trackName":"MERCEDES","collectionName":"MERCEDES - Single","artworkUrl100":"https://x/wrong/100x100bb.jpg"},
+				{"artistName":"Brent Faiyaz","trackName":"Needed","collectionName":"Sonder Son","artworkUrl100":"https://x/right/100x100bb.jpg"}]}`))
+			return
+		}
+		w.Write([]byte(`{"results":[{"artistName":"Brent Faiyaz","collectionName":"Icon","artworkUrl100":"https://x/icon/100x100bb.jpg"}]}`))
+	})
+	url, err := c.Lookup(context.Background(), "Brent Faiyaz", "Sonder Son", "Needed")
+	if err != nil || url != "https://x/right/512x512bb.jpg" {
+		t.Fatalf("got %q, %v", url, err)
+	}
+	if want := []string{"album:Brent Faiyaz Sonder Son", "song:Brent Faiyaz Needed"}; !slices.Equal(queries, want) {
+		t.Fatalf("queries were %q, want %q", queries, want)
+	}
+}
+
+func TestLookupSkipsTheSongSearchWhenTheAlbumSearchMatches(t *testing.T) {
+	var calls atomic.Int32
+	c := server(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Write([]byte(`{"results":[{"artistName":"NIKI","collectionName":"Nicole","artworkUrl100":"https://x/100x100bb.jpg"}]}`))
+	})
+	if url, _ := c.Lookup(context.Background(), "NIKI", "Nicole", "Oceans & Engines"); url == "" || calls.Load() != 1 {
+		t.Fatalf("url %q after %d requests", url, calls.Load())
 	}
 }
 
 func TestLookupReturnsEmptyWhenResultsAreAbsent(t *testing.T) {
 	c := server(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{}`)) })
-	if url, err := c.Lookup(context.Background(), "NIKI", "Nicole"); url != "" || err != nil {
+	if url, err := c.Lookup(context.Background(), "NIKI", "Nicole", "Song"); url != "" || err != nil {
 		t.Fatalf("got %q, %v", url, err)
 	}
 }
@@ -157,7 +193,7 @@ type counter struct {
 	err   error
 }
 
-func (c *counter) lookup(context.Context, string, string) (string, error) {
+func (c *counter) lookup(context.Context, string, string, string) (string, error) {
 	c.calls.Add(1)
 	return c.url, c.err
 }
@@ -167,7 +203,7 @@ func TestProviderCachesHitsAcrossSpellings(t *testing.T) {
 	p := NewProvider(c.lookup, 0, nil)
 	ctx := context.Background()
 	for _, in := range [][2]string{{"Beyoncé", "Lemonade"}, {"Beyoncé", "Lemonade"}, {"BEYONCE", "lemonade!"}} {
-		if got := p.Resolve(ctx, in[0], in[1]); got != "https://art" {
+		if got := p.Resolve(ctx, in[0], in[1], "Song"); got != "https://art" {
 			t.Fatalf("%q: got %q", in, got)
 		}
 	}
@@ -179,8 +215,8 @@ func TestProviderCachesHitsAcrossSpellings(t *testing.T) {
 func TestProviderCachesMisses(t *testing.T) {
 	c := &counter{}
 	p := NewProvider(c.lookup, 0, nil)
-	p.Resolve(context.Background(), "A", "B")
-	p.Resolve(context.Background(), "A", "B")
+	p.Resolve(context.Background(), "A", "B", "Song")
+	p.Resolve(context.Background(), "A", "B", "Song")
 	if c.calls.Load() != 1 {
 		t.Fatalf("lookups: %d, want 1", c.calls.Load())
 	}
@@ -190,22 +226,22 @@ func TestProviderRequeriesAfterTheTTL(t *testing.T) {
 	c := &counter{url: "u"}
 	now := time.Unix(1_700_000_000, 0)
 	p := NewProvider(c.lookup, time.Minute, func() time.Time { return now })
-	p.Resolve(context.Background(), "A", "B")
+	p.Resolve(context.Background(), "A", "B", "Song")
 	now = now.Add(59 * time.Second)
-	p.Resolve(context.Background(), "A", "B")
+	p.Resolve(context.Background(), "A", "B", "Song")
 	if c.calls.Load() != 1 {
 		t.Fatalf("before expiry: %d lookups", c.calls.Load())
 	}
 	now = now.Add(2 * time.Second)
-	p.Resolve(context.Background(), "A", "B")
+	p.Resolve(context.Background(), "A", "B", "Song")
 	if c.calls.Load() != 2 {
 		t.Fatalf("after expiry: %d lookups", c.calls.Load())
 	}
 }
 
 func TestProviderKeepsDistinctAlbumsApart(t *testing.T) {
-	p := NewProvider(func(_ context.Context, _, album string) (string, error) { return "art:" + album, nil }, 0, nil)
-	if a, b := p.Resolve(context.Background(), "X", "One"), p.Resolve(context.Background(), "X", "Two"); a != "art:One" || b != "art:Two" {
+	p := NewProvider(func(_ context.Context, _, album, _ string) (string, error) { return "art:" + album, nil }, 0, nil)
+	if a, b := p.Resolve(context.Background(), "X", "One", "Song"), p.Resolve(context.Background(), "X", "Two", "Song"); a != "art:One" || b != "art:Two" {
 		t.Fatalf("got %q and %q", a, b)
 	}
 }
@@ -213,7 +249,7 @@ func TestProviderKeepsDistinctAlbumsApart(t *testing.T) {
 func TestProviderCollapsesConcurrentRequests(t *testing.T) {
 	var calls atomic.Int32
 	release := make(chan struct{})
-	p := NewProvider(func(context.Context, string, string) (string, error) {
+	p := NewProvider(func(context.Context, string, string, string) (string, error) {
 		calls.Add(1)
 		<-release
 		return "u", nil
@@ -224,7 +260,7 @@ func TestProviderCollapsesConcurrentRequests(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = p.Resolve(context.Background(), "A", "B")
+			results[i] = p.Resolve(context.Background(), "A", "B", "Song")
 		}()
 	}
 	for calls.Load() == 0 {
@@ -246,11 +282,11 @@ func TestProviderCollapsesConcurrentRequests(t *testing.T) {
 func TestProviderDoesNotCacheAFailedLookup(t *testing.T) {
 	c := &counter{err: errors.New("network down")}
 	p := NewProvider(c.lookup, 0, nil)
-	if got := p.Resolve(context.Background(), "A", "B"); got != "" {
+	if got := p.Resolve(context.Background(), "A", "B", "Song"); got != "" {
 		t.Fatalf("got %q", got)
 	}
 	c.err, c.url = nil, "recovered"
-	if got := p.Resolve(context.Background(), "A", "B"); got != "recovered" {
+	if got := p.Resolve(context.Background(), "A", "B", "Song"); got != "recovered" {
 		t.Fatalf("got %q after recovery", got)
 	}
 }

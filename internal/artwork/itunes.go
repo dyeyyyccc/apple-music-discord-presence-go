@@ -17,7 +17,7 @@ const (
 	LookupTimeout = 5 * time.Second
 )
 
-// Result is the subset of an iTunes album result this package reads.
+// Result is the subset of an iTunes album or song result this package reads.
 type Result struct {
 	ArtistName     string `json:"artistName"`
 	CollectionName string `json:"collectionName"`
@@ -46,17 +46,28 @@ type ITunes struct {
 }
 
 // Lookup returns the cover URL, or "" when the catalogue has no confident
-// match. A transport failure, a non-200 status or an unreadable body is an
-// error, so callers can tell "no such album" from "could not ask".
-func (c ITunes) Lookup(ctx context.Context, artist, album string) (string, error) {
+// match. It searches albums first; some albums never appear in an album
+// search, so when that finds nothing and a track title is known it searches
+// songs and takes the cover from a track on the same album. A transport
+// failure, a non-200 status or an unreadable body is an error, so callers
+// can tell "no such album" from "could not ask".
+func (c ITunes) Lookup(ctx context.Context, artist, album, title string) (string, error) {
 	if strings.TrimSpace(artist) == "" || strings.TrimSpace(album) == "" {
 		return "", nil
 	}
+	url, err := c.search(ctx, artist, album, artist+" "+album, "album")
+	if url != "" || err != nil || strings.TrimSpace(title) == "" {
+		return url, err
+	}
+	return c.search(ctx, artist, album, artist+" "+title, "song")
+}
+
+func (c ITunes) search(ctx context.Context, artist, album, term, entity string) (string, error) {
 	base := c.BaseURL
 	if base == "" {
 		base = ITunesSearchURL
 	}
-	q := url.Values{"term": {artist + " " + album}, "entity": {"album"}, "limit": {"10"}}
+	q := url.Values{"term": {term}, "entity": {entity}, "limit": {"10"}}
 	ctx, cancel := context.WithTimeout(ctx, LookupTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"?"+q.Encode(), nil)

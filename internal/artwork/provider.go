@@ -12,7 +12,8 @@ import (
 const DefaultTTL = 24 * time.Hour
 
 // LookupFunc resolves a cover URL; "" with a nil error means "no match".
-type LookupFunc func(ctx context.Context, artist, album string) (string, error)
+// title is a track on the album, used as a second way to find it.
+type LookupFunc func(ctx context.Context, artist, album, title string) (string, error)
 
 type entry struct {
 	url     string
@@ -55,8 +56,9 @@ func NewProvider(lookup LookupFunc, ttl time.Duration, now func() time.Time) *Pr
 }
 
 // Resolve returns the cover URL for the album, or "" when there is none or
-// it could not be looked up. It never fails.
-func (p *Provider) Resolve(ctx context.Context, artist, album string) string {
+// it could not be looked up. It never fails. The cache is per album: title
+// only helps the lookup.
+func (p *Provider) Resolve(ctx context.Context, artist, album, title string) string {
 	key := NormalizeForMatch(artist) + "\u001f" + NormalizeForMatch(album)
 
 	p.mu.Lock()
@@ -77,7 +79,7 @@ func (p *Provider) Resolve(ctx context.Context, artist, album string) string {
 	p.inflight[key] = c
 	p.mu.Unlock()
 
-	url, err := p.lookup(ctx, artist, album)
+	url, err := p.lookup(ctx, artist, album, title)
 	if err != nil {
 		p.log.Warn("artwork lookup failed: %v", err)
 		url = ""
