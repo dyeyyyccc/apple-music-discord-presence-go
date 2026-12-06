@@ -5,9 +5,9 @@ import (
 	"time"
 )
 
-// DefaultMinInterval matches Discord's presence rate limit of roughly five
-// updates per twenty seconds, with headroom.
-const DefaultMinInterval = 15 * time.Second
+// DefaultMinInterval spaces updates to stay inside Discord's presence rate
+// limit of five updates per twenty seconds.
+const DefaultMinInterval = 4 * time.Second
 
 // Dispatcher rate-limits sends. However fast values are submitted, send is
 // called at most once per interval, never concurrently, and always ends on

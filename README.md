@@ -62,7 +62,7 @@ Music.app ──osascript──▶ music ──▶ presence.Loop ──▶ disco
 | `internal/music` | Runs one AppleScript per poll and parses its output defensively. |
 | `internal/artwork` | Finds the album cover via the iTunes Search API, verifies the match, caches hits and misses for 24 h. |
 | `internal/presence` | Decides whether a sample is worth publishing: track, state or metadata changed, or the user seeked. |
-| `internal/discord` | Builds the activity, rate-limits updates to one per 15 s while never dropping the latest, and speaks Discord's IPC protocol with reconnect and backoff. |
+| `internal/discord` | Builds the activity, rate-limits updates to one per 4 s while never dropping the latest, and speaks Discord's IPC protocol with reconnect and backoff. |
 | `internal/app` | Flags, signals and bounded shutdown. |
 
 ## Why Go
