@@ -203,7 +203,7 @@ Music.app ──osascript──▶ music ──▶ presence.Loop ──▶ disco
 | Package | Job |
 | --- | --- |
 | `internal/music` | Runs the AppleScript and parses its output. Rejects output it cannot parse with confidence. |
-| `internal/artwork` | Searches for the cover (album search first, then two song searches), verifies the match, and caches the result for 24 h. |
+| `internal/artwork` | Searches for the cover (an album search, two song searches, then the album lists of artists with the same name), verifies the match, and caches the result for 24 h. |
 | `internal/presence` | Decides whether a sample is worth sending. |
 | `internal/discord` | Builds the activity, rate-limits updates, and speaks Discord's IPC protocol with reconnect and backoff. |
 | `internal/app` | Options, signals and bounded shutdown. |
@@ -313,7 +313,7 @@ application ID is `1557620682530226276`.
 | Minimum time between Discord updates | 4 s |
 | Seek that counts as a change | more than 3 s from the expected position |
 | AppleScript timeout | 4 s |
-| Cover search timeout | 5 s per request, up to 3 requests |
+| Cover search timeout | 5 s per request; up to 4 searches, then up to 5 artist album lists |
 | Cover cache | 24 h, per artist and album |
 | Discord text field length | 128 characters; longer text ends in `…` |
 | Reconnect backoff | 1 s, doubling to 60 s, ±15% jitter |

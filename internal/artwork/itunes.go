@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -13,12 +14,18 @@ import (
 const (
 	// ITunesSearchURL is the public, unauthenticated search endpoint.
 	ITunesSearchURL = "https://itunes.apple.com/search"
-	// LookupTimeout bounds one search request.
+	// ITunesLookupURL lists an artist's albums by artist ID.
+	ITunesLookupURL = "https://itunes.apple.com/lookup"
+	// LookupTimeout bounds one request.
 	LookupTimeout = 5 * time.Second
+	// maxArtistCatalogues caps how many same-named artists are listed in
+	// the last fallback.
+	maxArtistCatalogues = 5
 )
 
 // Result is the subset of an iTunes album or song result this package reads.
 type Result struct {
+	ArtistID       int64  `json:"artistId"`
 	ArtistName     string `json:"artistName"`
 	CollectionName string `json:"collectionName"`
 	ArtworkURL100  string `json:"artworkUrl100"`
@@ -41,18 +48,21 @@ func PickArtwork(artist, album string, results []Result) string {
 
 // ITunes looks album covers up over HTTP. The zero value is ready to use.
 type ITunes struct {
-	HTTP    *http.Client // defaults to http.DefaultClient
-	BaseURL string       // defaults to ITunesSearchURL
+	HTTP      *http.Client // defaults to http.DefaultClient
+	BaseURL   string       // search endpoint; defaults to ITunesSearchURL
+	LookupURL string       // lookup endpoint; defaults to ITunesLookupURL
 }
 
 // Lookup returns the cover URL, or "" when the catalogue has no confident
-// match. The search API is fuzzy and often leaves the right album out of an
-// album search altogether, so it tries up to three queries, most reliable
-// first, and stops at the first verified match:
+// match. The search API is fuzzy and often leaves the right album out, so it
+// tries these in order and stops at the first verified match:
 //
 //  1. albums matching "artist album"
 //  2. songs matching "artist title album" (a song result carries its album cover)
 //  3. songs matching "artist album"
+//  4. the album list of each artist whose name equals artist (up to 5). This
+//     finds releases the search never ranks, for example a single by an
+//     artist who shares a name with others.
 //
 // A transport failure, a non-200 status or an unreadable body is an error,
 // so callers can tell "no such album" from "could not ask".
@@ -60,31 +70,73 @@ func (c ITunes) Lookup(ctx context.Context, artist, album, title string) (string
 	if strings.TrimSpace(artist) == "" || strings.TrimSpace(album) == "" {
 		return "", nil
 	}
-	queries := []struct{ term, entity string }{{artist + " " + album, "album"}}
+	searches := []url.Values{{"term": {artist + " " + album}, "entity": {"album"}}}
 	if strings.TrimSpace(title) != "" {
-		queries = append(queries, struct{ term, entity string }{artist + " " + title + " " + album, "song"})
+		searches = append(searches, url.Values{"term": {artist + " " + title + " " + album}, "entity": {"song"}})
 	}
-	queries = append(queries, struct{ term, entity string }{artist + " " + album, "song"})
-	for _, q := range queries {
-		url, err := c.search(ctx, artist, album, q.term, q.entity)
-		if url != "" || err != nil {
-			return url, err
+	searches = append(searches, url.Values{"term": {artist + " " + album}, "entity": {"song"}})
+	for _, q := range searches {
+		q.Set("limit", "10")
+		results, err := c.get(ctx, c.searchURL(), q)
+		if err != nil {
+			return "", err
+		}
+		if url := PickArtwork(artist, album, results); url != "" {
+			return url, nil
+		}
+	}
+	return c.fromArtistCatalogues(ctx, artist, album)
+}
+
+func (c ITunes) fromArtistCatalogues(ctx context.Context, artist, album string) (string, error) {
+	artists, err := c.get(ctx, c.searchURL(), url.Values{"term": {artist}, "entity": {"musicArtist"}, "limit": {"10"}})
+	if err != nil {
+		return "", err
+	}
+	want := NormalizeForMatch(artist)
+	tried := 0
+	for _, a := range artists {
+		if a.ArtistID == 0 || NormalizeForMatch(a.ArtistName) != want {
+			continue
+		}
+		if tried == maxArtistCatalogues {
+			break
+		}
+		tried++
+		albums, err := c.get(ctx, c.lookupURL(), url.Values{
+			"id": {strconv.FormatInt(a.ArtistID, 10)}, "entity": {"album"}, "limit": {"200"},
+		})
+		if err != nil {
+			return "", err
+		}
+		if url := PickArtwork(artist, album, albums); url != "" {
+			return url, nil
 		}
 	}
 	return "", nil
 }
 
-func (c ITunes) search(ctx context.Context, artist, album, term, entity string) (string, error) {
-	base := c.BaseURL
-	if base == "" {
-		base = ITunesSearchURL
+func (c ITunes) searchURL() string {
+	if c.BaseURL != "" {
+		return c.BaseURL
 	}
-	q := url.Values{"term": {term}, "entity": {entity}, "limit": {"10"}}
+	return ITunesSearchURL
+}
+
+func (c ITunes) lookupURL() string {
+	if c.LookupURL != "" {
+		return c.LookupURL
+	}
+	return ITunesLookupURL
+}
+
+// get fetches one page of results.
+func (c ITunes) get(ctx context.Context, endpoint string, q url.Values) ([]Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, LookupTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+q.Encode(), nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	client := c.HTTP
@@ -93,17 +145,17 @@ func (c ITunes) search(ctx context.Context, artist, album, term, entity string) 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("iTunes search failed: %w", err)
+		return nil, fmt.Errorf("iTunes search failed: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("iTunes search returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("iTunes search returned %d", resp.StatusCode)
 	}
 	var body struct {
 		Results []Result `json:"results"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return "", fmt.Errorf("iTunes search failed: %w", err)
+		return nil, fmt.Errorf("iTunes search failed: %w", err)
 	}
-	return PickArtwork(artist, album, body.Results), nil
+	return body.Results, nil
 }

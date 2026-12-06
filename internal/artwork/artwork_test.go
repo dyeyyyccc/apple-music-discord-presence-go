@@ -52,14 +52,14 @@ func art(id string) string {
 
 // Real response order for term=NIKI Nicole&entity=album&limit=10.
 var nikiResults = []Result{
-	{"NICKI NICOLE", "Ojos Verdes - Single", art("a")},
-	{"Peso Pluma & NICKI NICOLE", "Por las Noches (Remix) - Single", art("b")},
-	{"Bizarrap & NICKI NICOLE", "Nicki Nicole: Bzrp Music Sessions, Vol. 13 - Single", art("c")},
-	{"NIKI", "lowkey - Single", art("d")},
-	{"NIKI", "wanna take this downtown? - EP", art("e")},
-	{"Los Ángeles Azules & NICKI NICOLE", "Otra Noche - Single", art("f")},
-	{"NIKI", "Nicole", art("CORRECT")},
-	{"Rochy RD, Myke Towers & NICKI NICOLE", "Ella No Es Tuya (Remix) - Single", art("h")},
+	{0, "NICKI NICOLE", "Ojos Verdes - Single", art("a")},
+	{0, "Peso Pluma & NICKI NICOLE", "Por las Noches (Remix) - Single", art("b")},
+	{0, "Bizarrap & NICKI NICOLE", "Nicki Nicole: Bzrp Music Sessions, Vol. 13 - Single", art("c")},
+	{0, "NIKI", "lowkey - Single", art("d")},
+	{0, "NIKI", "wanna take this downtown? - EP", art("e")},
+	{0, "Los Ángeles Azules & NICKI NICOLE", "Otra Noche - Single", art("f")},
+	{0, "NIKI", "Nicole", art("CORRECT")},
+	{0, "Rochy RD, Myke Towers & NICKI NICOLE", "Ella No Es Tuya (Remix) - Single", art("h")},
 }
 
 func TestPickArtwork(t *testing.T) {
@@ -93,7 +93,7 @@ func server(t *testing.T, h http.HandlerFunc) ITunes {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return ITunes{HTTP: srv.Client(), BaseURL: srv.URL}
+	return ITunes{HTTP: srv.Client(), BaseURL: srv.URL + "/search", LookupURL: srv.URL + "/lookup"}
 }
 
 func TestLookupQueriesTheSearchEndpoint(t *testing.T) {
@@ -179,9 +179,43 @@ func TestLookupTriesEveryQueryBeforeGivingUp(t *testing.T) {
 	if url, err := c.Lookup(context.Background(), "Frank Ocean", "channel ORANGE", "Lost"); url != "" || err != nil {
 		t.Fatalf("got %q, %v", url, err)
 	}
-	want := []string{"album:Frank Ocean channel ORANGE", "song:Frank Ocean Lost channel ORANGE", "song:Frank Ocean channel ORANGE"}
+	want := []string{"album:Frank Ocean channel ORANGE", "song:Frank Ocean Lost channel ORANGE", "song:Frank Ocean channel ORANGE", "musicArtist:Frank Ocean"}
 	if !slices.Equal(queries, want) {
 		t.Fatalf("queries were %q, want %q", queries, want)
+	}
+}
+
+// Searches never rank some releases, for example a single by one of eight
+// artists called "Sonder". The artist's own album list still has it.
+func TestLookupFallsBackToTheArtistCatalogue(t *testing.T) {
+	var lookups []string
+	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case r.URL.Path == "/lookup":
+			lookups = append(lookups, q.Get("id"))
+			if q.Get("id") == "222" {
+				w.Write([]byte(`{"results":[
+					{"wrapperType":"artist","artistId":222,"artistName":"Sonder"},
+					{"wrapperType":"collection","artistId":222,"artistName":"Sonder","collectionName":"What You Heard - Single","artworkUrl100":"https://x/heard/100x100bb.jpg"}]}`))
+				return
+			}
+			w.Write([]byte(`{"results":[{"artistId":111,"artistName":"Sonder","collectionName":"Live Drunk - EP","artworkUrl100":"https://x/other/100x100bb.jpg"}]}`))
+		case q.Get("entity") == "musicArtist":
+			w.Write([]byte(`{"results":[
+				{"artistId":111,"artistName":"Sonder"},
+				{"artistId":999,"artistName":"Brent Faiyaz"},
+				{"artistId":222,"artistName":"Sonder"}]}`))
+		default:
+			w.Write([]byte(`{"results":[{"artistName":"Amy Grant","collectionName":"What You Heard - Single","artworkUrl100":"https://x/amy/100x100bb.jpg"}]}`))
+		}
+	})
+	url, err := c.Lookup(context.Background(), "Sonder", "What You Heard - Single", "What You Heard")
+	if err != nil || url != "https://x/heard/512x512bb.jpg" {
+		t.Fatalf("got %q, %v", url, err)
+	}
+	if !slices.Equal(lookups, []string{"111", "222"}) {
+		t.Fatalf("looked up artists %q; want only the two named Sonder, in order", lookups)
 	}
 }
 
