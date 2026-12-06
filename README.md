@@ -190,7 +190,8 @@ Music.app ──osascript──▶ music ──▶ presence.Loop ──▶ disco
    for the current track, its position and the player state.
 2. It compares the result with the previous one. It sends an update only if
    the track, the player state or the metadata changed, or if you seeked
-   more than 3 seconds.
+   more than 3 seconds. A paused song counts as nothing playing, so the
+   program clears your profile.
 3. For a new album, it finds the cover in Apple's public iTunes Search API.
    It verifies that the artist and the album match before it uses a result.
 4. It sends the update to the Discord desktop app over Discord's local IPC
@@ -224,6 +225,10 @@ any other activity. The program sends nothing else.
   up to 2 s until the next poll, and up to 4 s of rate limiting.
 - **Discord shows the progress bar.** The program sends start and end times.
   Discord moves the bar. Live radio has no duration, so it has no bar.
+- **A paused song is hidden.** Discord cannot show a stopped timer: without
+  start and end times it shows its own timer, which keeps counting. So the
+  program clears your profile while the music is paused and shows the song
+  again when you resume.
 
 ## Why Go
 
@@ -243,6 +248,8 @@ any other activity. The program sends nothing else.
 ## Differences from the TypeScript version
 
 - A Discord application ID is built in, so `--client-id` is optional.
+- A paused song is cleared from your profile. The original showed it with a
+  timer that kept counting.
 - Updates are spaced 4 s apart, not 15 s, so a skipped track appears sooner.
 - Covers have two fallback searches when the album search finds nothing.
 - A failed cover search (network error, non-200 status) is not cached. It is

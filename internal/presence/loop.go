@@ -100,7 +100,10 @@ func (l *Loop) Tick(ctx context.Context) error {
 	if !changed {
 		return nil
 	}
-	if next == nil {
+	// A paused track is cleared rather than shown. Discord has no paused
+	// state: an activity without timestamps gets Discord's own elapsed
+	// timer, which keeps counting while the music is stopped.
+	if next == nil || next.State == music.Paused {
 		l.Submit(nil)
 		return nil
 	}

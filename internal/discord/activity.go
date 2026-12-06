@@ -64,8 +64,6 @@ func BuildActivity(np music.NowPlaying, artworkURL string, nowMs int64) Activity
 		a.LargeImageText = FitField(np.Album, MaxFieldLength)
 	}
 	switch {
-	case np.State == music.Paused:
-		a.SmallImageText = "Paused"
 	case np.DurationSec > 0:
 		// A live stream has duration 0: no progress bar, no end point.
 		a.StartTimestamp = int64(math.Round(float64(nowMs) - np.PositionSec*1000))

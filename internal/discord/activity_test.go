@@ -69,11 +69,6 @@ func TestBuildActivityOmissions(t *testing.T) {
 	if a := BuildActivity(stream, "", nowMs); a.StartTimestamp != 0 || a.EndTimestamp != 0 {
 		t.Errorf("unknown duration: %+v", a)
 	}
-	paused := track()
-	paused.State = music.Paused
-	if a := BuildActivity(paused, "", nowMs); a.SmallImageText != "Paused" || a.StartTimestamp != 0 || a.EndTimestamp != 0 {
-		t.Errorf("paused: %+v", a)
-	}
 }
 
 func TestBuildActivityPlaceholderAndTruncation(t *testing.T) {

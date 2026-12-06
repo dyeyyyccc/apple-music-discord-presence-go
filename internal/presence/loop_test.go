@@ -140,6 +140,26 @@ func TestTickSubmitsNilWhenPlaybackStops(t *testing.T) {
 	}
 }
 
+func TestTickClearsWhilePausedAndRepublishesOnResume(t *testing.T) {
+	r := newRig(
+		step{np: np(nil)},
+		step{np: np(func(n *music.NowPlaying) { n.State, n.PositionSec = music.Paused, 12 })},
+		step{np: np(func(n *music.NowPlaying) { n.State, n.PositionSec = music.Paused, 12 })},
+		step{np: np(func(n *music.NowPlaying) { n.PositionSec = 12 })},
+	)
+	for range 4 {
+		r.tick(t)
+	}
+	if len(r.submitted) != 3 || r.submitted[0] == nil || r.submitted[1] != nil || r.submitted[2] == nil {
+		t.Fatalf("want publish, clear, publish; got %+v", r.submitted)
+	}
+	// On resume the bar restarts from the paused position, not from where
+	// the old timestamps would have put it.
+	if want := r.now.Add(-2*time.Second).UnixMilli() - 12_000; r.submitted[2].StartTimestamp != want {
+		t.Errorf("resume start = %d, want %d", r.submitted[2].StartTimestamp, want)
+	}
+}
+
 func TestTickSubmitsNothingWhenIdleFromTheStart(t *testing.T) {
 	r := newRig(step{})
 	r.tick(t)
