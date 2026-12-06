@@ -46,20 +46,32 @@ type ITunes struct {
 }
 
 // Lookup returns the cover URL, or "" when the catalogue has no confident
-// match. It searches albums first; some albums never appear in an album
-// search, so when that finds nothing and a track title is known it searches
-// songs and takes the cover from a track on the same album. A transport
-// failure, a non-200 status or an unreadable body is an error, so callers
-// can tell "no such album" from "could not ask".
+// match. The search API is fuzzy and often leaves the right album out of an
+// album search altogether, so it tries up to three queries, most reliable
+// first, and stops at the first verified match:
+//
+//  1. albums matching "artist album"
+//  2. songs matching "artist title album" (a song result carries its album cover)
+//  3. songs matching "artist album"
+//
+// A transport failure, a non-200 status or an unreadable body is an error,
+// so callers can tell "no such album" from "could not ask".
 func (c ITunes) Lookup(ctx context.Context, artist, album, title string) (string, error) {
 	if strings.TrimSpace(artist) == "" || strings.TrimSpace(album) == "" {
 		return "", nil
 	}
-	url, err := c.search(ctx, artist, album, artist+" "+album, "album")
-	if url != "" || err != nil || strings.TrimSpace(title) == "" {
-		return url, err
+	queries := []struct{ term, entity string }{{artist + " " + album, "album"}}
+	if strings.TrimSpace(title) != "" {
+		queries = append(queries, struct{ term, entity string }{artist + " " + title + " " + album, "song"})
 	}
-	return c.search(ctx, artist, album, artist+" "+title, "song")
+	queries = append(queries, struct{ term, entity string }{artist + " " + album, "song"})
+	for _, q := range queries {
+		url, err := c.search(ctx, artist, album, q.term, q.entity)
+		if url != "" || err != nil {
+			return url, err
+		}
+	}
+	return "", nil
 }
 
 func (c ITunes) search(ctx context.Context, artist, album, term, entity string) (string, error) {

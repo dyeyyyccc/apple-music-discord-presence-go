@@ -164,7 +164,23 @@ func TestLookupFallsBackToASongSearch(t *testing.T) {
 	if err != nil || url != "https://x/right/512x512bb.jpg" {
 		t.Fatalf("got %q, %v", url, err)
 	}
-	if want := []string{"album:Brent Faiyaz Sonder Son", "song:Brent Faiyaz Needed"}; !slices.Equal(queries, want) {
+	if want := []string{"album:Brent Faiyaz Sonder Son", "song:Brent Faiyaz Needed Sonder Son"}; !slices.Equal(queries, want) {
+		t.Fatalf("queries were %q, want %q", queries, want)
+	}
+}
+
+func TestLookupTriesEveryQueryBeforeGivingUp(t *testing.T) {
+	var queries []string
+	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		queries = append(queries, q.Get("entity")+":"+q.Get("term"))
+		w.Write([]byte(`{"results":[]}`))
+	})
+	if url, err := c.Lookup(context.Background(), "Frank Ocean", "channel ORANGE", "Lost"); url != "" || err != nil {
+		t.Fatalf("got %q, %v", url, err)
+	}
+	want := []string{"album:Frank Ocean channel ORANGE", "song:Frank Ocean Lost channel ORANGE", "song:Frank Ocean channel ORANGE"}
+	if !slices.Equal(queries, want) {
 		t.Fatalf("queries were %q, want %q", queries, want)
 	}
 }
