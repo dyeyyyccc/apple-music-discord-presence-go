@@ -1,0 +1,35 @@
+# apple-music-discord-presence (Go)
+
+> A macOS background program that shows the song playing in the Apple Music app on the user's Discord profile (title, artist, album, cover art, progress bar). Single Go binary, no runtime dependencies. Requires macOS, the Music app, and the Discord desktop app (not Discord in a browser). It reads Music through AppleScript, finds covers with Apple's iTunes Search API, and talks to Discord over its local IPC socket.
+
+Full documentation in one file: https://raw.githubusercontent.com/dyeyyyccc/apple-music-discord-presence-go/main/README.md
+
+## Getting started
+- [Requirements](https://github.com/dyeyyyccc/apple-music-discord-presence-go#requirements): macOS, Music app, Discord desktop app, activity sharing on
+- [Install](https://github.com/dyeyyyccc/apple-music-discord-presence-go#install): one curl command; installs to ~/.local/bin and adds a login item
+- [Quickstart](https://github.com/dyeyyyccc/apple-music-discord-presence-go#quickstart): allow Music access, play a song, check the profile
+
+## How-to guides
+- [Update](https://github.com/dyeyyyccc/apple-music-discord-presence-go#update): run the install command again
+- [Remove](https://github.com/dyeyyyccc/apple-music-discord-presence-go#remove): install command with `sh -s uninstall`
+- [Use your own app name](https://github.com/dyeyyyccc/apple-music-discord-presence-go#use-your-own-app-name): create a Discord application and pass its ID
+- [Run in a terminal](https://github.com/dyeyyyccc/apple-music-discord-presence-go#run-in-a-terminal): go install, run, --once
+- [Troubleshooting](https://github.com/dyeyyyccc/apple-music-discord-presence-go#troubleshooting): symptom, cause, fix table
+
+## Explanation
+- [How it works](https://github.com/dyeyyyccc/apple-music-discord-presence-go#how-it-works): poll, change detection, cover lookup, rate-limited Discord updates
+- [Limits](https://github.com/dyeyyyccc/apple-music-discord-presence-go#limits): macOS only, desktop Discord only, catalogue covers only, 2-6 s delay
+
+## Reference
+- [Options](https://github.com/dyeyyyccc/apple-music-discord-presence-go#options): identical to --help
+- [Environment variables](https://github.com/dyeyyyccc/apple-music-discord-presence-go#environment-variables): DISCORD_CLIENT_ID and socket search folders
+- [Files](https://github.com/dyeyyyccc/apple-music-discord-presence-go#files): binary, login item, log paths
+- [Exit codes](https://github.com/dyeyyyccc/apple-music-discord-presence-go#exit-codes): 0, 1, 2
+- [Timings and limits](https://github.com/dyeyyyccc/apple-music-discord-presence-go#timings-and-limits): every interval, timeout and cap
+
+## Options
+- `--client-id <id>`: Discord application ID; default is built in; also DISCORD_CLIENT_ID
+- `--poll-interval <ms>`: poll interval in milliseconds; default 2000, minimum 500
+- `--once`: poll and publish once, then exit (0 on success or nothing to send, 1 if Discord did not accept it)
+- `--version`: print the version and exit
+- `--help`: print the options and exit
