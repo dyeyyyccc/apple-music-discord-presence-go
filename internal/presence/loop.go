@@ -45,7 +45,7 @@ type Source interface {
 
 // ArtworkResolver returns a cover URL or "".
 type ArtworkResolver interface {
-	Resolve(ctx context.Context, artist, album string) string
+	Resolve(ctx context.Context, artist, album, title string) string
 }
 
 // Loop polls the source and submits an activity (or nil, to clear) whenever
@@ -106,7 +106,7 @@ func (l *Loop) Tick(ctx context.Context) error {
 	}
 	var art string
 	if l.Artwork != nil && next.Album != "" && next.Artist != "" {
-		art = l.Artwork.Resolve(ctx, next.Artist, next.Album)
+		art = l.Artwork.Resolve(ctx, next.Artist, next.Album, next.Title)
 	}
 	a := discord.BuildActivity(*next, art, clock().UnixMilli())
 	l.Submit(&a)

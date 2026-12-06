@@ -81,7 +81,7 @@ type art struct {
 	calls int
 }
 
-func (a *art) Resolve(context.Context, string, string) string { a.calls++; return a.url }
+func (a *art) Resolve(context.Context, string, string, string) string { a.calls++; return a.url }
 
 // rig drives a Loop with a clock that advances 2s per tick.
 type rig struct {
