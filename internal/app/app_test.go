@@ -39,6 +39,13 @@ func TestParseOptions(t *testing.T) {
 	if err != nil || opts.ClientID != "env" || opts.PollInterval != 750*time.Millisecond || !opts.Once {
 		t.Fatalf("env fallback, custom values: %+v, %v", opts, err)
 	}
+	opts, err = ParseOptions(nil, env())
+	if err != nil || opts.ClientID != DefaultClientID {
+		t.Fatalf("built-in client id: %+v, %v", opts, err)
+	}
+	if opts, err := ParseOptions([]string{"--version"}, env()); err != nil || !opts.Version {
+		t.Fatalf("--version: %+v, %v", opts, err)
+	}
 	for _, args := range [][]string{{"--help"}, {"--help", "--client-id", "x"}, {"-h"}} {
 		if opts, err := ParseOptions(args, env()); err != nil || !opts.Help {
 			t.Errorf("%v: %+v, %v", args, opts, err)
@@ -51,7 +58,6 @@ func TestParseOptionsUsageErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{nil, "Pass --client-id <id> or set DISCORD_CLIENT_ID"},
 		{[]string{"--client-id", "x", "--poll-interval", "fast"}, `must be an integer number of milliseconds, got "fast"`},
 		{[]string{"--client-id", "x", "--poll-interval", "10"}, "must be at least 500ms"},
 		{[]string{"--client-id", "x", "--nope"}, "nope"},
@@ -125,9 +131,13 @@ func TestMainHelpAndUsage(t *testing.T) {
 	if code != 0 || stdout != Usage || stderr != "" {
 		t.Errorf("--help: code %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
-	code, stdout, stderr = run(t, nil, fakeSource{}, &fakePresence{}, nil)
-	if code != 2 || stdout != "" || !strings.Contains(stderr, "DISCORD_CLIENT_ID") || !strings.HasSuffix(stderr, Usage) {
-		t.Errorf("no client id: code %d, stdout %q, stderr %q", code, stdout, stderr)
+	code, stdout, stderr = run(t, []string{"--nope"}, fakeSource{}, &fakePresence{}, nil)
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "nope") || !strings.HasSuffix(stderr, Usage) {
+		t.Errorf("unknown flag: code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	code, stdout, _ = run(t, []string{"--version"}, fakeSource{}, &fakePresence{}, nil)
+	if code != 0 || stdout != "apple-music-discord-presence dev\n" {
+		t.Errorf("--version: code %d, stdout %q", code, stdout)
 	}
 }
 

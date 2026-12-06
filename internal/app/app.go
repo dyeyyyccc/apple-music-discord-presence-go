@@ -103,6 +103,10 @@ func Main(ctx context.Context, args []string, deps Deps) int {
 		fmt.Fprint(deps.Stdout, Usage)
 		return 0
 	}
+	if opts.Version {
+		fmt.Fprintln(deps.Stdout, "apple-music-discord-presence", Version)
+		return 0
+	}
 
 	sink := deps.NewPresence(opts.ClientID)
 	var attempted, landed atomic.Bool

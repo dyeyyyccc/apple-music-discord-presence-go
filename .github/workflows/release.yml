@@ -1,0 +1,30 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - name: Build
+        run: |
+          mkdir dist
+          for arch in arm64 amd64; do
+            GOOS=darwin GOARCH=$arch CGO_ENABLED=0 go build -trimpath \
+              -ldflags "-s -w -X github.com/dyeyyyccc/apple-music-discord-presence-go/internal/app.Version=${GITHUB_REF_NAME}" \
+              -o apple-music-discord-presence ./cmd/apple-music-discord-presence
+            tar -czf "dist/apple-music-discord-presence_darwin_${arch}.tar.gz" apple-music-discord-presence LICENSE README.md
+            rm apple-music-discord-presence
+          done
+          (cd dist && shasum -a 256 *.tar.gz > checksums.txt)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
