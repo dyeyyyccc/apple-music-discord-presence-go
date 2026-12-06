@@ -82,8 +82,21 @@ $CLIENT_ID_XML
 </plist>
 PLIST_EOF
 
-launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-launchctl bootstrap "$DOMAIN" "$PLIST"
+# Stop a copy that is already running. bootout returns before the old one
+# has fully gone, and starting the new one too early fails with
+# "Bootstrap failed: 5", so wait for it.
+if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+  launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+  i=0
+  while launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 && [ "$i" -lt 50 ]; do
+    sleep 0.2
+    i=$((i + 1))
+  done
+fi
+if ! launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null; then
+  sleep 2
+  launchctl bootstrap "$DOMAIN" "$PLIST"
+fi
 
 echo "Installed. It is running now and will start again at login."
 echo "macOS will ask once to let it control Music: click Allow."
