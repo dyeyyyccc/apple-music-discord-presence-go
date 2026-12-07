@@ -423,6 +423,42 @@ func TestAppleScriptFailureDoesNotClearPresence(t *testing.T) {
 	}
 }
 
+func TestALongStretchOfFailedPollsClearsPresence(t *testing.T) {
+	var n int
+	src := music.NewAppleScriptSource(func(context.Context, string, time.Duration) (string, error) {
+		n++
+		if n == 1 {
+			return strings.Join([]string{"playing", "ID1", "Song", "Artist", "Album", "200", "10"}, music.FieldSep), nil
+		}
+		return music.Unavailable, nil
+	})
+	var submitted []*discord.Activity
+	now := time.UnixMilli(1_700_000_000_000)
+	loop := &Loop{
+		Source:  src,
+		Artwork: &art{},
+		Submit:  func(a *discord.Activity) { submitted = append(submitted, a) },
+		Now:     func() time.Time { return now },
+	}
+	if err := loop.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Second)
+	if err := loop.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(submitted) != 1 {
+		t.Fatalf("a short failure cleared the song: %+v", submitted)
+	}
+	now = now.Add(maxUnconfirmed + time.Second)
+	if err := loop.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(submitted) != 2 || submitted[1] != nil {
+		t.Fatalf("submitted %+v, want a clear once the song has been unconfirmed too long", submitted)
+	}
+}
+
 // Cover search runs inside the poll. Run does not start the next sample
 // until Tick returns, so a slow catalogue walk postpones every later update.
 func TestCoverLookupHoldsTheNextPoll(t *testing.T) {

@@ -18,6 +18,10 @@ const (
 	// playback would put it before it counts as a seek.
 	SeekToleranceSec    = 3.0
 	DefaultPollInterval = 2 * time.Second
+	// maxUnconfirmed is how long failed polls may keep showing the last
+	// song. One AppleScript timeout (4s) fits under it. A player that
+	// never reports a track again, such as some live radio, is cleared.
+	maxUnconfirmed = 8 * time.Second
 )
 
 // HasMeaningfulChange reports whether next differs from prev in a way worth
@@ -102,6 +106,16 @@ func (l *Loop) Tick(ctx context.Context) error {
 	}
 	if err != nil {
 		l.logger().Warn("poll failed: %v", err)
+		// A blip keeps the current song. A long run of failures means we
+		// are no longer sure it is playing, so the profile is cleared
+		// instead of sticking on a track that may have ended.
+		if l.unconfirmedSince(sampledAt) > maxUnconfirmed {
+			l.mu.Lock()
+			l.last, l.lastAt = nil, time.Time{}
+			l.hasAnchor = false
+			l.mu.Unlock()
+			l.Submit(nil)
+		}
 		return nil
 	}
 
@@ -152,6 +166,15 @@ func (l *Loop) driftLocked(next *music.NowPlaying, at time.Time) bool {
 	}
 	predicted := l.anchorPos + at.Sub(l.anchorAt).Seconds()
 	return math.Abs(next.PositionSec-predicted) > SeekToleranceSec
+}
+
+func (l *Loop) unconfirmedSince(now time.Time) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.last == nil || l.lastAt.IsZero() {
+		return 0
+	}
+	return now.Sub(l.lastAt)
 }
 
 func (l *Loop) setAnchor(np *music.NowPlaying, at time.Time) {
