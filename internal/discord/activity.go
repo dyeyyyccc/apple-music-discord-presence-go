@@ -4,6 +4,7 @@ package discord
 
 import (
 	"math"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/dyeyyyccc/apple-music-discord-presence-go/internal/music"
@@ -50,7 +51,12 @@ func PadField(s string) string {
 // BuildActivity maps one observation to a payload. nowMs is passed in rather
 // than read from the clock so the timestamp arithmetic stays testable.
 func BuildActivity(np music.NowPlaying, artworkURL string, nowMs int64) Activity {
-	artist := np.Artist
+	artist := strings.TrimSpace(np.Artist)
+	if artist == "" {
+		// A compilation track can have an empty track artist and still name
+		// the album artist. Prefer that over "Unknown Artist".
+		artist = strings.TrimSpace(np.AlbumArtist)
+	}
 	if artist == "" {
 		artist = "Unknown Artist"
 	}
@@ -60,8 +66,11 @@ func BuildActivity(np music.NowPlaying, artworkURL string, nowMs int64) Activity
 		State:         PadField(FitField(artist, MaxFieldLength)),
 		LargeImageKey: artworkURL,
 	}
-	if np.Album != "" {
-		a.LargeImageText = FitField(np.Album, MaxFieldLength)
+	if album := FitField(np.Album, MaxFieldLength); utf8.RuneCountInString(album) >= 2 {
+		// large_text is optional. One character is not: Discord rejects the
+		// whole activity when an asset tooltip is shorter than 2, which would
+		// hide the song. The title and artist are required, so those are padded.
+		a.LargeImageText = album
 	}
 	switch {
 	case np.DurationSec > 0:

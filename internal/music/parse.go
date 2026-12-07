@@ -25,6 +25,12 @@ type NowPlaying struct {
 	DurationSec  float64
 	PositionSec  float64
 	State        State
+	// AlbumArtist is the track's album artist when the script reports one.
+	// Compilations use it ("Various Artists") while Artist stays the track
+	// artist shown on the profile.
+	AlbumArtist string
+	// MediaKind is Music.app's media kind ("song", "podcast", …) or "".
+	MediaKind string
 }
 
 // ParseNowPlaying turns the script's output into a sample. It returns nil for
@@ -36,7 +42,8 @@ func ParseNowPlaying(raw string) *NowPlaying {
 		return nil
 	}
 	f := strings.Split(s, FieldSep)
-	if len(f) != 7 {
+	// Seven fields is the original row. Nine adds album artist and media kind.
+	if len(f) != 7 && len(f) != 9 {
 		return nil
 	}
 	state, ok := parseState(f[0])
@@ -51,7 +58,7 @@ func ParseNowPlaying(raw string) *NowPlaying {
 	if !ok {
 		return nil
 	}
-	return &NowPlaying{
+	np := &NowPlaying{
 		PersistentID: text(f[1]),
 		Title:        text(f[2]),
 		Artist:       text(f[3]),
@@ -59,6 +66,36 @@ func ParseNowPlaying(raw string) *NowPlaying {
 		DurationSec:  dur,
 		PositionSec:  pos,
 		State:        state,
+	}
+	if len(f) == 9 {
+		np.AlbumArtist = text(f[7])
+		np.MediaKind = text(f[8])
+	}
+	return np
+}
+
+// ArtworkArtist is the name to search the catalogue with. The album artist
+// is the compilation or primary credit ("Various Artists", the artist
+// without a featured guest). The track artist is the fallback, and is what
+// the profile shows.
+func (n NowPlaying) ArtworkArtist() string {
+	if s := strings.TrimSpace(n.AlbumArtist); s != "" {
+		return s
+	}
+	return n.Artist
+}
+
+// ShowsCatalogArtwork reports whether a media kind is a song-like item whose
+// cover may exist in the music catalogue. Podcasts, videos and audiobooks
+// are skipped so a fuzzy music hit cannot attach the wrong cover. An empty
+// kind (older rows, or a property Music did not report) still looks up.
+func ShowsCatalogArtwork(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "podcast", "itunes u", "movie", "tv show", "audiobook",
+		"ringtone", "home video", "voice memo", "book":
+		return false
+	default:
+		return true
 	}
 }
 

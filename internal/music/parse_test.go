@@ -98,6 +98,33 @@ func TestAcceptsCommaDecimalSeparator(t *testing.T) {
 	}
 }
 
+func TestParsesAlbumArtistAndMediaKind(t *testing.T) {
+	got := ParseNowPlaying(row("playing", "ID", "Lost", "Frank Ocean", "Now 50", "200", "10", "Various Artists", "song"))
+	if got == nil || got.Artist != "Frank Ocean" || got.AlbumArtist != "Various Artists" || got.MediaKind != "song" {
+		t.Fatalf("got %+v", got)
+	}
+	if got.ArtworkArtist() != "Various Artists" {
+		t.Fatalf("artwork artist %q", got.ArtworkArtist())
+	}
+	own := ParseNowPlaying(row("playing", "ID", "Lost", "Frank Ocean", "channel ORANGE", "200", "10", "", "music video"))
+	if own == nil || own.ArtworkArtist() != "Frank Ocean" || !ShowsCatalogArtwork(own.MediaKind) {
+		t.Fatalf("got %+v", own)
+	}
+}
+
+func TestShowsCatalogArtworkSkipsNonMusic(t *testing.T) {
+	for _, kind := range []string{"", "song", "music video", "SONG"} {
+		if !ShowsCatalogArtwork(kind) {
+			t.Errorf("%q should look up a cover", kind)
+		}
+	}
+	for _, kind := range []string{"podcast", "Podcast", "iTunes U", "audiobook", "TV show", "movie"} {
+		if ShowsCatalogArtwork(kind) {
+			t.Errorf("%q should not look up a music cover", kind)
+		}
+	}
+}
+
 func TestKeepsSpacesAndAmpersandsInTitles(t *testing.T) {
 	np := ParseNowPlaying(row("playing", "ID", "A & B  C", "X", "Y", "1", "0"))
 	if np == nil || np.Title != "A & B  C" {

@@ -31,19 +31,28 @@ type Result struct {
 	ArtworkURL100  string `json:"artworkUrl100"`
 }
 
-// PickArtwork returns the cover of the first result whose artist and album
-// both loosely match, upgraded to 512x512, or "" when none does. The search
-// is fuzzy, so its top hit is often a different artist; this is the check.
+// PickArtwork returns the cover of the result whose artist and album best
+// match, upgraded to 512x512, or "" when none does. The search is fuzzy, so
+// its top hit is often a different artist or a deluxe edition of the same
+// record; an exact name beats a name that merely contains the query.
 func PickArtwork(artist, album string, results []Result) string {
+	best, bestURL := 0, ""
 	for _, r := range results {
 		if r.ArtistName == "" || r.CollectionName == "" || r.ArtworkURL100 == "" {
 			continue
 		}
-		if LooseMatch(artist, r.ArtistName) && LooseMatch(album, r.CollectionName) {
-			return strings.Replace(r.ArtworkURL100, "100x100bb", "512x512bb", 1)
+		ar, br := nameRank(artist, r.ArtistName), nameRank(album, r.CollectionName)
+		if ar == 0 || br == 0 {
+			continue
+		}
+		// Weight the album higher: the right record with a featured-artist
+		// credit beats the right artist on a different edition.
+		if score := ar + br*5; score > best {
+			best = score
+			bestURL = strings.Replace(r.ArtworkURL100, "100x100bb", "512x512bb", 1)
 		}
 	}
-	return ""
+	return bestURL
 }
 
 // ITunes looks album covers up over HTTP. The zero value is ready to use.
@@ -93,10 +102,9 @@ func (c ITunes) fromArtistCatalogues(ctx context.Context, artist, album string) 
 	if err != nil {
 		return "", err
 	}
-	want := NormalizeForMatch(artist)
 	tried := 0
 	for _, a := range artists {
-		if a.ArtistID == 0 || NormalizeForMatch(a.ArtistName) != want {
+		if a.ArtistID == 0 || !SameCatalogueArtist(artist, a.ArtistName) {
 			continue
 		}
 		if tried == maxArtistCatalogues {

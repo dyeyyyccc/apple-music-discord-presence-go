@@ -19,11 +19,19 @@ func TestNormalizeForMatch(t *testing.T) {
 		"Björk":         "bjork",
 		"  A  B  ":      "ab",
 		"!!!":           "",
+		"東京事変":          "東京事変",
+		"Москва":        "москва",
 	}
 	for in, want := range cases {
 		if got := NormalizeForMatch(in); got != want {
 			t.Errorf("NormalizeForMatch(%q) = %q, want %q", in, got, want)
 		}
+	}
+	// Hangul syllables decompose under NFKD. The key has to stay non-empty
+	// and stable so two albums do not collapse, not keep the composed form.
+	hangul := NormalizeForMatch("교육")
+	if hangul == "" || hangul != NormalizeForMatch("교육") || hangul == NormalizeForMatch("오락") {
+		t.Errorf("hangul key %q", hangul)
 	}
 }
 
@@ -38,6 +46,9 @@ func TestLooseMatch(t *testing.T) {
 		{"NIKI", "NICKI NICOLE", false}, // the near-miss a fuzzy search returns
 		{"", "anything", false},
 		{"!!!", "anything", false},
+		{"東京事変", "東京事変", true},
+		{"東京事変", "教育", false},
+		{"Kendrick Lamar", "Kendrick Lamar feat. SZA", true},
 	}
 	for _, c := range cases {
 		if got := LooseMatch(c.a, c.b); got != c.want {
@@ -81,6 +92,45 @@ func TestPickArtwork(t *testing.T) {
 			{ArtistName: "NIKI", ArtworkURL100: art("y")},
 		}, ""},
 		{"empty list", "NIKI", "Nicole", nil, ""},
+		// The original album is listed after the edition. The edition's name
+		// contains the query, and it used to win because it came first.
+		{"exact album beats an earlier deluxe or remaster", "Taylor Swift", "1989", []Result{
+			{ArtistName: "Taylor Swift", CollectionName: "1989 (Taylor's Version)", ArtworkURL100: art("tv")},
+			{ArtistName: "Taylor Swift", CollectionName: "1989 (Deluxe Edition)", ArtworkURL100: art("deluxe")},
+			{ArtistName: "Taylor Swift", CollectionName: "1989", ArtworkURL100: art("orig")},
+		}, thumb + "orig/512x512bb.jpg"},
+		{"edition query does not take the original", "Taylor Swift", "1989 (Taylor's Version)", []Result{
+			{ArtistName: "Taylor Swift", CollectionName: "1989", ArtworkURL100: art("orig")},
+			{ArtistName: "Taylor Swift", CollectionName: "1989 (Taylor's Version)", ArtworkURL100: art("tv")},
+		}, thumb + "tv/512x512bb.jpg"},
+		{"exact title beats the remaster and a shorter name", "Pink Floyd", "The Wall", []Result{
+			{ArtistName: "Pink Floyd", CollectionName: "The Wall (Remastered)", ArtworkURL100: art("rem")},
+			{ArtistName: "Pink Floyd", CollectionName: "Wall", ArtworkURL100: art("short")},
+			{ArtistName: "Pink Floyd", CollectionName: "The Wall", ArtworkURL100: art("wall")},
+		}, thumb + "wall/512x512bb.jpg"},
+		{"single suffix still matches when that is the catalogue name", "NIKI", "lowkey", []Result{
+			{ArtistName: "NIKI", CollectionName: "lowkey - Single", ArtworkURL100: art("single")},
+		}, thumb + "single/512x512bb.jpg"},
+		{"featured credit still matches the primary artist", "Kendrick Lamar", "GNX", []Result{
+			{ArtistName: "Kendrick Lamar feat. SZA", CollectionName: "GNX", ArtworkURL100: art("gnx")},
+		}, thumb + "gnx/512x512bb.jpg"},
+		{"non-latin names match exactly", "東京事変", "教育", []Result{
+			{ArtistName: "別の人", CollectionName: "教育", ArtworkURL100: art("other")},
+			{ArtistName: "東京事変", CollectionName: "教育", ArtworkURL100: art("jp")},
+		}, thumb + "jp/512x512bb.jpg"},
+		{"symbol-only names match exactly and nothing else", "!!!", "☀", []Result{
+			{ArtistName: "!!!", CollectionName: "☾", ArtworkURL100: art("moon")},
+			{ArtistName: "!!!", CollectionName: "☀", ArtworkURL100: art("sun")},
+		}, thumb + "sun/512x512bb.jpg"},
+		// A compilation is filed under Various Artists. The track artist must
+		// not inherit that cover; the loop searches with the album artist.
+		{"track artist does not take a various-artists cover", "Frank Ocean", "Now 50", []Result{
+			{ArtistName: "Various Artists", CollectionName: "Now 50", ArtworkURL100: art("comp")},
+		}, ""},
+		{"various artists matches the compilation itself", "Various Artists", "Now 50", []Result{
+			{ArtistName: "Various Artists", CollectionName: "Now That's What I Call Music, Vol. 50", ArtworkURL100: art("other")},
+			{ArtistName: "Various Artists", CollectionName: "Now 50", ArtworkURL100: art("comp")},
+		}, thumb + "comp/512x512bb.jpg"},
 	}
 	for _, c := range cases {
 		if got := PickArtwork(c.artist, c.album, c.results); got != c.want {
@@ -326,6 +376,78 @@ func TestProviderCollapsesConcurrentRequests(t *testing.T) {
 		if r != "u" {
 			t.Errorf("caller %d got %q", i, r)
 		}
+	}
+}
+
+func TestSameCatalogueArtist(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want bool
+	}{
+		{"Sonder", "Sonder", true},
+		{"Beatles", "The Beatles", true},
+		{"the beatles", "Beatles", true},
+		{"Beatles", "Beatles Tribute", false},
+		{"Therapy", "rapy", false},
+		{"NIKI", "88rising & NIKI", false},
+		{"東京事変", "東京事変", true},
+		{"", "Beatles", false},
+	}
+	for _, c := range cases {
+		if got := SameCatalogueArtist(c.a, c.b); got != c.want {
+			t.Errorf("SameCatalogueArtist(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func TestProviderDoesNotCollapseSymbolOrNonLatinAlbums(t *testing.T) {
+	var albums []string
+	p := NewProvider(func(_ context.Context, _, album, _ string) (string, error) {
+		albums = append(albums, album)
+		return "art:" + album, nil
+	}, 0, nil)
+	ctx := context.Background()
+	for _, album := range []string{"☀", "☾", "教育", "娯楽"} {
+		artist := "!!!"
+		if album == "教育" || album == "娯楽" {
+			artist = "東京事変"
+		}
+		if got := p.Resolve(ctx, artist, album, "Song"); got != "art:"+album {
+			t.Fatalf("%s: got %q", album, got)
+		}
+	}
+	if len(albums) != 4 {
+		t.Fatalf("lookups %q, want one per album (empty normalisations must not share a key)", albums)
+	}
+}
+
+func TestLookupFindsAnArtistFiledUnderThe(t *testing.T) {
+	var lookups []string
+	c := server(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case r.URL.Path == "/lookup":
+			lookups = append(lookups, q.Get("id"))
+			if q.Get("id") == "1" {
+				w.Write([]byte(`{"results":[
+					{"artistId":1,"artistName":"The Beatles","collectionName":"Abbey Road","artworkUrl100":"https://x/abbey/100x100bb.jpg"}]}`))
+				return
+			}
+			w.Write([]byte(`{"results":[{"artistId":2,"artistName":"Beatles Tribute","collectionName":"Abbey Road","artworkUrl100":"https://x/tribute/100x100bb.jpg"}]}`))
+		case q.Get("entity") == "musicArtist":
+			w.Write([]byte(`{"results":[
+				{"artistId":2,"artistName":"Beatles Tribute"},
+				{"artistId":1,"artistName":"The Beatles"}]}`))
+		default:
+			w.Write([]byte(`{"results":[]}`))
+		}
+	})
+	url, err := c.Lookup(context.Background(), "Beatles", "Abbey Road", "Come Together")
+	if err != nil || url != "https://x/abbey/512x512bb.jpg" {
+		t.Fatalf("got %q, %v", url, err)
+	}
+	if !slices.Equal(lookups, []string{"1"}) {
+		t.Fatalf("looked up %q, want only The Beatles", lookups)
 	}
 }
 
