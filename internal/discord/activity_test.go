@@ -71,6 +71,36 @@ func TestBuildActivityOmissions(t *testing.T) {
 	}
 }
 
+func TestBuildActivityOmitsAOneCharacterAlbumTooltip(t *testing.T) {
+	for _, album := range []string{"4", "I", "愛", "曲"} {
+		np := track()
+		np.Album = album
+		a := BuildActivity(np, "https://art", nowMs)
+		if a.LargeImageText != "" || a.LargeImageKey != "https://art" || a.Details == "" {
+			t.Errorf("album %q: %+v", album, a)
+		}
+	}
+	np := track()
+	np.Album = "OK"
+	if a := BuildActivity(np, "https://art", nowMs); a.LargeImageText != "OK" {
+		t.Fatalf("two-character album: %+v", a)
+	}
+}
+
+func TestBuildActivityUsesTheAlbumArtistWhenTheTrackArtistIsMissing(t *testing.T) {
+	np := track()
+	np.Artist = ""
+	np.AlbumArtist = "Various Artists"
+	a := BuildActivity(np, "", nowMs)
+	if a.State != "Various Artists" {
+		t.Fatalf("state = %q", a.State)
+	}
+	np.AlbumArtist = ""
+	if a := BuildActivity(np, "", nowMs); a.State != "Unknown Artist" {
+		t.Fatalf("state = %q", a.State)
+	}
+}
+
 func TestBuildActivityPlaceholderAndTruncation(t *testing.T) {
 	np := track()
 	np.Artist = ""

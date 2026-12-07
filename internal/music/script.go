@@ -2,15 +2,20 @@ package music
 
 // Sentinels shared by the AppleScript and the parser.
 const (
-	FieldSep     = "\u001f"
-	NotRunning   = "NOT_RUNNING"
-	Stopped      = "STOPPED"
+	FieldSep   = "\u001f"
+	NotRunning = "NOT_RUNNING"
+	Stopped    = "STOPPED"
+	// Unavailable means the player is not stopped, but current track could
+	// not be read. That is not the same as STOPPED: clearing presence on it
+	// hides a song that is still playing.
+	Unavailable  = "UNAVAILABLE"
 	MissingValue = "missing value"
 )
 
 // NowPlayingScript asks Music.app for the current track and returns either a
-// sentinel or seven fields joined by the ASCII unit separator:
-// state, persistent ID, title, artist, album, duration, position.
+// sentinel or nine fields joined by the ASCII unit separator:
+// state, persistent ID, title, artist, album, duration, position,
+// album artist, media kind.
 const NowPlayingScript = `on clean(t)
 	if t is missing value then return ""
 	set s to t as text
@@ -29,7 +34,7 @@ tell application "Music"
 	try
 		set t to current track
 	on error
-		return "STOPPED"
+		return "UNAVAILABLE"
 	end try
 	set pid to ""
 	try
@@ -49,7 +54,15 @@ tell application "Music"
 	-- Emitted as integers: 1-second granularity is well inside the seek
 	-- tolerance, and it avoids ` + "`real as text`" + ` honouring a locale's comma
 	-- decimal separator, which would make every duration unparseable.
-	set out to {ps, pid, my clean(name of t), my clean(artist of t), my clean(album of t), (round dur) as text, (round pos) as text}
+	set albArtist to ""
+	try
+		set albArtist to my clean(album artist of t)
+	end try
+	set kind to ""
+	try
+		set kind to (media kind of t) as text
+	end try
+	set out to {ps, pid, my clean(name of t), my clean(artist of t), my clean(album of t), (round dur) as text, (round pos) as text, albArtist, kind}
 	set AppleScript's text item delimiters to (ASCII character 31)
 	set r to out as text
 	set AppleScript's text item delimiters to ""

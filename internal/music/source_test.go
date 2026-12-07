@@ -53,14 +53,32 @@ func TestSourceReturnsNilWhenMusicIsNotRunning(t *testing.T) {
 	}
 }
 
-func TestSourceLogsAndReturnsNilWhenTheRunnerFails(t *testing.T) {
+func TestSourceLogsAndReturnsAnErrorWhenTheRunnerFails(t *testing.T) {
 	logs := captureLogs(t)
 	np, err := NewAppleScriptSource(fixed("", errors.New("osascript timed out after 4s"))).Read(context.Background())
-	if np != nil || err != nil {
+	if np != nil || err == nil || !strings.Contains(err.Error(), "osascript timed out") {
 		t.Fatalf("got %+v, %v", np, err)
 	}
 	if !strings.Contains(logs.String(), "osascript failed: osascript timed out") {
 		t.Fatalf("log was %q", logs.String())
+	}
+}
+
+func TestSourceKeepsAFailedReadDistinctFromIdle(t *testing.T) {
+	cases := map[string]string{
+		"unavailable": Unavailable,
+		"garbage":     "not a track",
+		"short row":   row("playing", "ID", "T"),
+	}
+	for name, out := range cases {
+		np, err := NewAppleScriptSource(fixed(out, nil)).Read(context.Background())
+		if np != nil || err == nil {
+			t.Errorf("%s: got %+v, %v; a failed read must not look like idle", name, np, err)
+		}
+	}
+	np, err := NewAppleScriptSource(fixed("  ", nil)).Read(context.Background())
+	if np != nil || err != nil {
+		t.Errorf("blank output is idle, got %+v, %v", np, err)
 	}
 }
 

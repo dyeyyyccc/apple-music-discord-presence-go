@@ -5,8 +5,11 @@ import (
 	"errors"
 	"io"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"strings"
 
 	"github.com/dyeyyyccc/apple-music-discord-presence-go/internal/discord"
 	"github.com/dyeyyyccc/apple-music-discord-presence-go/internal/logx"
@@ -52,6 +55,9 @@ func TestHasMeaningfulChange(t *testing.T) {
 		{"poll jitter", at(10), at(14.5), false},
 		{"drift while paused", paused(10), paused(90), false},
 		{"track repeats itself", at(198), at(0), true},
+		{"duration becomes known", np(func(n *music.NowPlaying) { n.DurationSec = 0 }), np(nil), true},
+		{"album artist arrives", np(nil), np(func(n *music.NowPlaying) { n.AlbumArtist = "Various Artists" }), true},
+		{"nudge inside tolerance", at(10), at(9), false},
 	}
 	for _, c := range cases {
 		if got := HasMeaningfulChange(c.prev, c.next, poll); got != c.want {
@@ -77,11 +83,21 @@ func (s *script) Read(context.Context) (*music.NowPlaying, error) {
 }
 
 type art struct {
-	url   string
-	calls int
+	url           string
+	calls         int
+	artist, album string
+	title         string
+	delay         func()
 }
 
-func (a *art) Resolve(context.Context, string, string, string) string { a.calls++; return a.url }
+func (a *art) Resolve(_ context.Context, artist, album, title string) string {
+	a.calls++
+	a.artist, a.album, a.title = artist, album, title
+	if a.delay != nil {
+		a.delay()
+	}
+	return a.url
+}
 
 // rig drives a Loop with a clock that advances 2s per tick.
 type rig struct {
@@ -229,6 +245,224 @@ func TestRunClearsThePresenceWhenAuthorizationIsLost(t *testing.T) {
 		t.Fatalf("submitted %+v", r.submitted)
 	}
 }
+
+func TestSlowArtworkDoesNotMoveTheProgressBar(t *testing.T) {
+	r := newRig(step{np: np(nil)})
+	r.art.delay = func() { r.now = r.now.Add(5 * time.Second) }
+	r.tick(t)
+	// Position was sampled at the start of the tick (10s in). Five seconds
+	// spent finding a cover must not make Discord draw the bar 5s ahead.
+	if want := int64(1_700_000_000_000 - 10_000); r.submitted[0].StartTimestamp != want {
+		t.Fatalf("start = %d, want %d", r.submitted[0].StartTimestamp, want)
+	}
+}
+
+func TestTickResyncsAFrozenOrLoopingPlayhead(t *testing.T) {
+	frozen := newRig(
+		step{np: np(func(n *music.NowPlaying) { n.PositionSec = 10 })},
+		step{np: np(func(n *music.NowPlaying) { n.PositionSec = 10 })},
+		step{np: np(func(n *music.NowPlaying) { n.PositionSec = 10 })},
+	)
+	frozen.tick(t)
+	frozen.tick(t)
+	frozen.tick(t)
+	if len(frozen.submitted) != 2 {
+		t.Fatalf("frozen playhead: %d submissions, want 2 (publish, then resync once the drift exceeds 3s)", len(frozen.submitted))
+	}
+
+	steady := newRig(
+		step{np: np(func(n *music.NowPlaying) { n.PositionSec = 10 })},
+		step{np: np(func(n *music.NowPlaying) { n.PositionSec = 12 })},
+		step{np: np(func(n *music.NowPlaying) { n.PositionSec = 14 })},
+		step{np: np(func(n *music.NowPlaying) { n.PositionSec = 16 })},
+		step{np: np(func(n *music.NowPlaying) { n.PositionSec = 18 })},
+	)
+	for range 5 {
+		steady.tick(t)
+	}
+	if len(steady.submitted) != 1 {
+		t.Fatalf("steady playback: %d submissions, want 1", len(steady.submitted))
+	}
+
+	looped := newRig(
+		step{np: np(func(n *music.NowPlaying) { n.DurationSec, n.PositionSec = 2, 0 })},
+		step{np: np(func(n *music.NowPlaying) { n.DurationSec, n.PositionSec = 2, 0 })},
+		step{np: np(func(n *music.NowPlaying) { n.DurationSec, n.PositionSec = 2, 0 })},
+	)
+	looped.tick(t)
+	looped.tick(t)
+	looped.tick(t)
+	if len(looped.submitted) != 2 {
+		t.Fatalf("two-second loop: %d submissions, want 2", len(looped.submitted))
+	}
+
+	radio := newRig(
+		step{np: np(func(n *music.NowPlaying) { n.DurationSec, n.PositionSec = 0, 0 })},
+		step{np: np(func(n *music.NowPlaying) { n.DurationSec, n.PositionSec = 0, 0 })},
+		step{np: np(func(n *music.NowPlaying) { n.DurationSec, n.PositionSec = 0, 0 })},
+	)
+	radio.tick(t)
+	radio.tick(t)
+	radio.tick(t)
+	if len(radio.submitted) != 1 || radio.submitted[0].EndTimestamp != 0 {
+		t.Fatalf("live radio: %+v", radio.submitted)
+	}
+}
+
+func TestTickRepublishesWhenDurationArrives(t *testing.T) {
+	r := newRig(
+		step{np: np(func(n *music.NowPlaying) { n.DurationSec, n.PositionSec = 0, 10 })},
+		step{np: np(func(n *music.NowPlaying) { n.DurationSec, n.PositionSec = 180, 12 })},
+	)
+	r.tick(t)
+	r.tick(t)
+	if len(r.submitted) != 2 || r.submitted[0].EndTimestamp != 0 || r.submitted[1].EndTimestamp == 0 {
+		t.Fatalf("submitted %+v", r.submitted)
+	}
+}
+
+func TestTickSearchesWithTheAlbumArtistAndSkipsNonMusic(t *testing.T) {
+	comp := newRig(step{np: np(func(n *music.NowPlaying) {
+		n.Title = "Lost"
+		n.Artist = "Frank Ocean"
+		n.AlbumArtist = "Various Artists"
+		n.Album = "Now 50"
+	})})
+	comp.tick(t)
+	if comp.art.artist != "Various Artists" || comp.art.album != "Now 50" || comp.submitted[0].State != "Frank Ocean" {
+		t.Fatalf("artist %q album %q state %q", comp.art.artist, comp.art.album, comp.submitted[0].State)
+	}
+
+	feat := newRig(step{np: np(func(n *music.NowPlaying) {
+		n.Artist = "Kendrick Lamar feat. SZA"
+		n.AlbumArtist = "Kendrick Lamar"
+		n.Album = "GNX"
+	})})
+	feat.tick(t)
+	if feat.art.artist != "Kendrick Lamar" || feat.submitted[0].State != "Kendrick Lamar feat. SZA" {
+		t.Fatalf("artist %q state %q", feat.art.artist, feat.submitted[0].State)
+	}
+
+	pod := newRig(step{np: np(func(n *music.NowPlaying) { n.MediaKind = "podcast" })})
+	pod.tick(t)
+	if pod.art.calls != 0 || len(pod.submitted) != 1 {
+		t.Fatalf("podcast calls %d submissions %d", pod.art.calls, len(pod.submitted))
+	}
+
+	video := newRig(step{np: np(func(n *music.NowPlaying) { n.MediaKind = "music video" })})
+	video.tick(t)
+	if video.art.calls != 1 {
+		t.Fatalf("music video calls %d, want 1", video.art.calls)
+	}
+}
+
+func TestAppleScriptFailureDoesNotClearPresence(t *testing.T) {
+	playing := strings.Join([]string{"playing", "ID1", "Song", "Artist", "Album", "200", "10"}, music.FieldSep)
+	advanced := strings.Join([]string{"playing", "ID1", "Song", "Artist", "Album", "200", "14"}, music.FieldSep)
+	failures := []struct {
+		name string
+		out  string
+		err  error
+	}{
+		{"timeout", "", errors.New("osascript timed out after 4s")},
+		{"unavailable", music.Unavailable, nil},
+		{"garbage", "not a track", nil},
+	}
+	for _, f := range failures {
+		t.Run(f.name, func(t *testing.T) {
+			var n int
+			src := music.NewAppleScriptSource(func(context.Context, string, time.Duration) (string, error) {
+				n++
+				switch n {
+				case 1:
+					return playing, nil
+				case 2:
+					return f.out, f.err
+				default:
+					return advanced, nil
+				}
+			})
+			var submitted []*discord.Activity
+			now := time.UnixMilli(1_700_000_000_000)
+			loop := &Loop{
+				Source:  src,
+				Artwork: &art{},
+				Submit:  func(a *discord.Activity) { submitted = append(submitted, a) },
+				Now:     func() time.Time { return now },
+			}
+			for range 3 {
+				if err := loop.Tick(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				now = now.Add(2 * time.Second)
+			}
+			if len(submitted) != 1 || submitted[0] == nil {
+				t.Fatalf("submitted %+v; a failed poll must not clear the song", submitted)
+			}
+		})
+	}
+
+	var n int
+	src := music.NewAppleScriptSource(func(context.Context, string, time.Duration) (string, error) {
+		n++
+		if n == 1 {
+			return playing, nil
+		}
+		return music.Stopped, nil
+	})
+	var submitted []*discord.Activity
+	loop := &Loop{
+		Source:  src,
+		Artwork: &art{},
+		Submit:  func(a *discord.Activity) { submitted = append(submitted, a) },
+	}
+	loop.Tick(context.Background())
+	loop.Tick(context.Background())
+	if len(submitted) != 2 || submitted[1] != nil {
+		t.Fatalf("a real stop must still clear, got %+v", submitted)
+	}
+}
+
+// Cover search runs inside the poll. Run does not start the next sample
+// until Tick returns, so a slow catalogue walk postpones every later update.
+func TestCoverLookupHoldsTheNextPoll(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	var reads atomic.Int32
+	loop := &Loop{
+		Source: sourceFunc(func() (*music.NowPlaying, error) {
+			reads.Add(1)
+			return np(nil), nil
+		}),
+		Artwork: resolveFunc(func() string {
+			close(entered)
+			<-release
+			return "https://art"
+		}),
+		Submit: func(*discord.Activity) {},
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := loop.Tick(context.Background()); err != nil {
+			t.Errorf("tick: %v", err)
+		}
+	}()
+	<-entered
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("reads while a cover lookup was in flight: %d, want 1", got)
+	}
+	close(release)
+	<-done
+}
+
+type sourceFunc func() (*music.NowPlaying, error)
+
+func (f sourceFunc) Read(context.Context) (*music.NowPlaying, error) { return f() }
+
+type resolveFunc func() string
+
+func (f resolveFunc) Resolve(context.Context, string, string, string) string { return f() }
 
 func TestRunStopsWhenCancelled(t *testing.T) {
 	r := newRig(step{})

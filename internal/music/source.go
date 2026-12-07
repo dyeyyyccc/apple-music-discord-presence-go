@@ -55,9 +55,9 @@ func NewAppleScriptSource(run Runner) *AppleScriptSource {
 }
 
 // Read returns the current track, or nil when nothing is playing. The only
-// error it returns is ErrNotAuthorized; any other failure is logged and
-// reported as "nothing known this tick" (nil, nil) so one bad poll does not
-// take the daemon down.
+// fatal error is ErrNotAuthorized. Any other failure is returned so the
+// caller can keep the previous presence: a nil track means Music is idle,
+// not that this poll failed.
 func (s *AppleScriptSource) Read(ctx context.Context) (*NowPlaying, error) {
 	out, err := s.run(ctx, NowPlayingScript, ScriptTimeout)
 	if err != nil {
@@ -66,7 +66,21 @@ func (s *AppleScriptSource) Read(ctx context.Context) (*NowPlaying, error) {
 			return nil, ErrNotAuthorized
 		}
 		s.log.Warn("osascript failed: %v", err)
-		return nil, nil
+		return nil, fmt.Errorf("osascript failed: %w", err)
 	}
-	return ParseNowPlaying(out), nil
+	if strings.TrimSpace(out) == Unavailable {
+		s.log.Warn("Music.app did not report a current track")
+		return nil, errors.New("Music.app did not report a current track")
+	}
+	np := ParseNowPlaying(out)
+	if np == nil && !idleOutput(out) {
+		s.log.Warn("unparseable Music.app output (%d bytes)", len(out))
+		return nil, errors.New("unparseable Music.app output")
+	}
+	return np, nil
+}
+
+func idleOutput(raw string) bool {
+	s := strings.TrimSpace(raw)
+	return s == "" || s == Stopped || s == NotRunning
 }

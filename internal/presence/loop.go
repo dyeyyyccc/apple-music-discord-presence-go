@@ -22,13 +22,17 @@ const (
 
 // HasMeaningfulChange reports whether next differs from prev in a way worth
 // publishing. elapsed is the time between the two samples; it lets a seek be
-// told apart from ordinary playback progress.
+// told apart from ordinary playback progress. A drift that stays inside the
+// tolerance on every poll, but adds up against the timeline Discord is
+// showing, is handled by Loop rather than here.
 func HasMeaningfulChange(prev, next *music.NowPlaying, elapsed time.Duration) bool {
 	if prev == nil || next == nil {
 		return prev != next
 	}
 	if prev.PersistentID != next.PersistentID || prev.State != next.State ||
-		prev.Title != next.Title || prev.Artist != next.Artist || prev.Album != next.Album {
+		prev.Title != next.Title || prev.Artist != next.Artist || prev.Album != next.Album ||
+		prev.AlbumArtist != next.AlbumArtist || prev.MediaKind != next.MediaKind ||
+		math.Abs(prev.DurationSec-next.DurationSec) > 0.5 {
 		return true
 	}
 	if next.State == music.Playing {
@@ -61,6 +65,16 @@ type Loop struct {
 	last   *music.NowPlaying
 	lastAt time.Time
 	log    *logx.Logger
+
+	// Anchor is the sample whose timestamps were last submitted. Comparing
+	// later samples to the previous poll hides a frozen or looping playhead:
+	// each step is only ~2s off, which is inside the seek tolerance, so the
+	// bar Discord is drawing never gets corrected.
+	hasAnchor   bool
+	anchorAt    time.Time
+	anchorPos   float64
+	anchorID    string
+	anchorTitle string
 }
 
 func (l *Loop) logger() *logx.Logger {
@@ -78,8 +92,11 @@ func (l *Loop) Tick(ctx context.Context) error {
 	if clock == nil {
 		clock = time.Now
 	}
-	now := clock()
 	next, err := l.Source.Read(ctx)
+	// Position was sampled during Read. Time taken after that, and before the
+	// cover lookup, is what Discord's bar should be based on. A slow lookup
+	// must not move the timestamps forward without the playhead.
+	sampledAt := clock()
 	if errors.Is(err, music.ErrNotAuthorized) {
 		return err
 	}
@@ -91,10 +108,13 @@ func (l *Loop) Tick(ctx context.Context) error {
 	l.mu.Lock()
 	var elapsed time.Duration
 	if !l.lastAt.IsZero() {
-		elapsed = now.Sub(l.lastAt)
+		elapsed = sampledAt.Sub(l.lastAt)
 	}
 	changed := HasMeaningfulChange(l.last, next, elapsed)
-	l.last, l.lastAt = next, now
+	if !changed && l.driftLocked(next, sampledAt) {
+		changed = true
+	}
+	l.last, l.lastAt = next, sampledAt
 	l.mu.Unlock()
 
 	if !changed {
@@ -104,16 +124,50 @@ func (l *Loop) Tick(ctx context.Context) error {
 	// state: an activity without timestamps gets Discord's own elapsed
 	// timer, which keeps counting while the music is stopped.
 	if next == nil || next.State == music.Paused {
+		l.clearAnchor()
 		l.Submit(nil)
 		return nil
 	}
 	var art string
-	if l.Artwork != nil && next.Album != "" && next.Artist != "" {
-		art = l.Artwork.Resolve(ctx, next.Artist, next.Album, next.Title)
+	if l.Artwork != nil && next.Album != "" && music.ShowsCatalogArtwork(next.MediaKind) {
+		if artist := next.ArtworkArtist(); artist != "" {
+			art = l.Artwork.Resolve(ctx, artist, next.Album, next.Title)
+		}
 	}
-	a := discord.BuildActivity(*next, art, clock().UnixMilli())
+	l.setAnchor(next, sampledAt)
+	a := discord.BuildActivity(*next, art, sampledAt.UnixMilli())
 	l.Submit(&a)
 	return nil
+}
+
+// driftLocked reports whether playback has moved more than the seek tolerance
+// from the timeline last sent to Discord. Callers hold l.mu. Live items have
+// no duration and no bar, so republishing them would only spend rate limit.
+func (l *Loop) driftLocked(next *music.NowPlaying, at time.Time) bool {
+	if !l.hasAnchor || next == nil || next.State != music.Playing || next.DurationSec <= 0 {
+		return false
+	}
+	if next.PersistentID != l.anchorID || next.Title != l.anchorTitle {
+		return false
+	}
+	predicted := l.anchorPos + at.Sub(l.anchorAt).Seconds()
+	return math.Abs(next.PositionSec-predicted) > SeekToleranceSec
+}
+
+func (l *Loop) setAnchor(np *music.NowPlaying, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.hasAnchor = true
+	l.anchorAt = at
+	l.anchorPos = np.PositionSec
+	l.anchorID = np.PersistentID
+	l.anchorTitle = np.Title
+}
+
+func (l *Loop) clearAnchor() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.hasAnchor = false
 }
 
 // Invalidate forgets the last sample, so the next tick republishes the
@@ -122,6 +176,7 @@ func (l *Loop) Invalidate() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.last, l.lastAt = nil, time.Time{}
+	l.hasAnchor = false
 }
 
 // Run ticks immediately and then every Interval until ctx is cancelled, in

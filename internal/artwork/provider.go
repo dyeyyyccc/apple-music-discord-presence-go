@@ -59,7 +59,7 @@ func NewProvider(lookup LookupFunc, ttl time.Duration, now func() time.Time) *Pr
 // it could not be looked up. It never fails. The cache is per album: title
 // only helps the lookup.
 func (p *Provider) Resolve(ctx context.Context, artist, album, title string) string {
-	key := NormalizeForMatch(artist) + "\u001f" + NormalizeForMatch(album)
+	key := CacheKey(artist, album)
 
 	p.mu.Lock()
 	if e, ok := p.cache[key]; ok && p.now().Before(e.expires) {
